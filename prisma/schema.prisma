@@ -1,0 +1,176 @@
+// DukaGuard - Agricultural Input Authentication & Dealer Trust Platform
+// Adapted for SQLite (development/prototype environment)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ Core Identity ============
+
+model User {
+  id           String   @id @default(cuid())
+  phoneNumber  String   @unique
+  role         String   // 'farmer' | 'dealer' | 'brand' | 'regulator' | 'admin'
+  district     String?
+  language     String   @default("en") // 'en' | 'lg'
+  createdAt    DateTime @default(now())
+
+  // Relations
+  dealer       Dealer?
+  brand        Brand?
+  verifications Verification[]
+  reports      Report[]
+}
+
+model Dealer {
+  id           String   @id @default(cuid())
+  ownerUserId  String   @unique
+  shopName     String
+  latitude     Float?
+  longitude    Float?
+  district     String
+  createdAt    DateTime @default(now())
+
+  // Relations
+  owner        User     @relation(fields: [ownerUserId], references: [id])
+  verifications Verification[]
+  reports      Report[]
+  trustScore   DealerTrustScore?
+}
+
+model Brand {
+  id               String   @id @default(cuid())
+  name             String
+  contactUserId    String   @unique
+  subscriptionTier String   @default("free_pilot") // 'free_pilot' | 'standard' | 'enterprise'
+  createdAt        DateTime @default(now())
+
+  // Relations
+  contactUser      User     @relation(fields: [contactUserId], references: [id])
+  products         Product[]
+}
+
+// ============ Product & Batch ============
+
+model Product {
+  id                  String   @id @default(cuid())
+  brandId             String?
+  category            String   // 'seed' | 'fertilizer' | 'pesticide' | 'vet'
+  productName         String
+  referenceImageUrls  String   @default("[]") // JSON array
+  officialCodeScheme  String?  // e.g. 'STTS'
+
+  // Relations
+  brand               Brand?          @relation(fields: [brandId], references: [id])
+  batches             ProductBatch[]
+  verifications       Verification[]
+  reports             Report[]
+}
+
+model ProductBatch {
+  id                   String    @id @default(cuid())
+  productId            String
+  batchCode            String
+  officialCodeVerified Boolean   @default(false)
+  manufacturedDate     DateTime?
+  isRecalled           Boolean   @default(false)
+
+  // Relations
+  product              Product       @relation(fields: [productId], references: [id])
+  verifications        Verification[]
+  reports              Report[]
+
+  @@unique([productId, batchCode])
+}
+
+// ============ Verification Events ============
+
+model Verification {
+  id                 String    @id @default(cuid())
+  userId             String
+  dealerId           String?
+  productId          String?
+  batchId            String?
+  method             String    // 'cv_scan' | 'official_code' | 'composite'
+  cvConfidenceScore  Float?
+  officialCodeResult String?   // 'valid' | 'invalid' | 'not_found' | 'n/a'
+  compositeScore     Float?
+  imageUrl           String?
+  latitude           Float?
+  longitude          Float?
+  clientCreatedAt    DateTime?
+  syncedAt           DateTime?
+  createdAt          DateTime  @default(now())
+
+  // Relations
+  user               User          @relation(fields: [userId], references: [id])
+  dealer             Dealer?       @relation(fields: [dealerId], references: [id])
+  product            Product?      @relation(fields: [productId], references: [id])
+  batch              ProductBatch? @relation(fields: [batchId], references: [id])
+}
+
+// ============ Crowd Reports ============
+
+model Report {
+  id           String   @id @default(cuid())
+  userId       String
+  dealerId     String?
+  productId    String?
+  batchId      String?
+  failureType  String   // 'no_germination' | 'crop_failure' | 'livestock_illness' | 'ineffective_pesticide' | 'other'
+  description  String   @default("")
+  imageUrl     String?
+  latitude     Float?
+  longitude    Float?
+  status       String   @default("open") // 'open' | 'under_review' | 'confirmed' | 'dismissed'
+  createdAt    DateTime @default(now())
+
+  // Relations
+  user         User          @relation(fields: [userId], references: [id])
+  dealer       Dealer?       @relation(fields: [dealerId], references: [id])
+  product      Product?      @relation(fields: [productId], references: [id])
+  batch        ProductBatch? @relation(fields: [batchId], references: [id])
+}
+
+// ============ Trust Graph ============
+
+model DealerTrustScore {
+  id                  String   @id @default(cuid())
+  dealerId            String   @unique
+  score               Float    @default(50)
+  verificationPassRate Float    @default(0)
+  reportDensity       Float    @default(0)
+  lastRecomputedAt    DateTime @default(now())
+  contributingFactors String   @default("{}") // JSON object with audit trail
+
+  // Relations
+  dealer              Dealer   @relation(fields: [dealerId], references: [id])
+}
+
+// ============ ML Model Distribution ============
+
+model ModelVersion {
+  id             String   @id @default(cuid())
+  versionTag     String
+  category       String   // 'seed' | 'fertilizer'
+  fileUrl        String?
+  signatureHash  String?
+  isActive       Boolean  @default(false)
+  releasedAt     DateTime @default(now())
+}
+
+// ============ USSD Sessions ============
+
+model UssdSession {
+  id               String   @id @default(cuid())
+  phoneNumber      String
+  sessionId        String
+  batchCodeEntered String?
+  result           String?  // 'valid' | 'invalid' | 'not_found'
+  createdAt        DateTime @default(now())
+}
